@@ -83,6 +83,7 @@ footer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 20p
   footer { grid-template-columns: minmax(0, 1fr); min-height: 190px; }
   .actions { justify-content: stretch; grid-column: 1; grid-row: auto; }
   .actions button { flex: 1; padding-left: 8px; padding-right: 8px; }
+  body[data-mode="solve"] #cube3d { height: calc(100% - 78px); top: 28px; }
   .flip span { display: none; }
   .flip { right: 6px; bottom: 6px; }
 }

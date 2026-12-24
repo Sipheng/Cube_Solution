@@ -8,6 +8,8 @@ Show a 3×3 or 5×5 cube to your phone or computer camera, then follow a 3D cube
 2. Turn your cube in front of the camera until all six sides are read. It works out whether it is a 3×3 or a 5×5, and finds it anywhere in the picture, tilted or moving. Keep fingers off the stickers.
 3. Hold the cube any way you like and follow the arrow. The 3D cube copies how you are holding it, and each turn is worded from that position. The camera moves on when it sees the turn. If it can't see it, tilt the cube or press **Done**. If you make a different turn, it works out what you did and gives you the way on from there.
 
+To solve just one block, press **Solve one block** and tap it on the 3D cube. Blocks you solve this way stay in place when you pick the next one.
+
 A 3×3 takes about 20 turns, a 5×5 about 105. If a colour was misread, press **Check colours** before the first turn. If the cube is not found, press **Use a square** and line it up by hand.
 
 Works with standard colours: white opposite yellow, green opposite blue, red opposite orange. Even light helps. Camera pictures are processed in the browser and never uploaded.
