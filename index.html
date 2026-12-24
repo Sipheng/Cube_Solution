@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cube Solution</title>
+<meta name="description" content="Show your cube to the camera and follow the 3D cube, one turn at a time, until it is solved.">
+<meta name="theme-color" content="#e9ebee">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2314161a'/%3E%3Cg%3E%3Crect x='4' y='4' width='7' height='7' rx='1.5' fill='%23c71721'/%3E%3Crect x='12.5' y='4' width='7' height='7' rx='1.5' fill='%23fad114'/%3E%3Crect x='21' y='4' width='7' height='7' rx='1.5' fill='%230d4fb8'/%3E%3Crect x='4' y='12.5' width='7' height='7' rx='1.5' fill='%23fff'/%3E%3Crect x='12.5' y='12.5' width='7' height='7' rx='1.5' fill='%23088f45'/%3E%3Crect x='21' y='12.5' width='7' height='7' rx='1.5' fill='%23f56b0d'/%3E%3Crect x='4' y='21' width='7' height='7' rx='1.5' fill='%23fad114'/%3E%3Crect x='12.5' y='21' width='7' height='7' rx='1.5' fill='%23c71721'/%3E%3Crect x='21' y='21' width='7' height='7' rx='1.5' fill='%23fff'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css?v=10">
+</head>
+<body data-mode="start">
+<header>
+  <h1>Cube Solution</h1>
+  <div class="tools">
+    <button id="voice" type="button" aria-pressed="false">Voice off</button>
+    <button id="restart" type="button">Start over</button>
+  </div>
+</header>
+<main>
+  <section class="box camera" aria-label="Camera">
+    <div class="feed" id="feed">
+      <video id="video" playsinline muted autoplay></video>
+      <canvas id="overlay" aria-hidden="true"></canvas>
+    </div>
+    <div class="cover" id="cover">
+      <button class="primary" id="startCam" type="button">Start camera</button>
+      <p id="camNote">Pictures stay on this device. Nothing is uploaded.</p>
+      <div class="row">
+        <button id="manual" type="button">Enter colours by hand</button>
+        <button id="demo" type="button">Try a mixed-up demo cube</button>
+      </div>
+    </div>
+    <div class="net-wrap" id="netWrap" hidden>
+      <div class="net" id="net"></div>
+      <div class="palette" id="palette" role="group" aria-label="Colour to paint with"></div>
+    </div>
+    <p class="tag" id="camTag">Camera</p>
+    <button class="flip" id="flip" type="button" aria-label="Switch camera" hidden>Switch<span> camera</span></button>
+  </section>
+  <section class="box stage" aria-label="3D guide">
+    <canvas id="cube3d" role="img" aria-label="3D cube showing what to do next"></canvas>
+    <p class="tag" id="cubeTag">3D guide</p>
+  </section>
+</main>
+<footer>
+  <div class="say" aria-live="polite">
+    <p class="big" id="big">Show your cube to the camera</p>
+    <p class="small" id="small">It finds the cube and reads all six sides as you turn it.</p>
+  </div>
+  <div class="dots" id="dots"></div>
+  <div class="actions" id="actions"></div>
+</footer>
+<script src="js/cube.js?v=10"></script>
+<script src="js/vision.js?v=10"></script>
+<script src="js/tracker.js?v=10"></script>
+<script src="js/pose.js?v=10"></script>
+<script src="js/belief.js?v=10"></script>
+<script src="js/view3d.js?v=10"></script>
+<script src="js/app.js?v=10"></script>
+</body>
+</html>
