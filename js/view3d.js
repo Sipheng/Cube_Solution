@@ -10,13 +10,13 @@ uniform mat4 proj; uniform mat4 mv; uniform vec3 paint[6];
 varying vec3 vn; varying vec3 vp; varying vec2 vuv; varying vec3 vc;
 void main(){ vec4 q=mv*vec4(p,1.); vp=q.xyz; vn=normalize(mat3(mv)*n); vuv=uv; vc=paint[int(side+.5)]; gl_Position=proj*q; }`;
   const FS = `precision highp float;
-varying vec3 vn; varying vec3 vp; varying vec2 vuv; varying vec3 vc; uniform float flatShade;
+varying vec3 vn; varying vec3 vp; varying vec2 vuv; varying vec3 vc; uniform float flatShade; uniform vec3 body;
 void main(){
   vec3 n=normalize(vn); vec3 v=normalize(-vp);
   if(flatShade>.5){ float k=.86+.14*abs(dot(n,v)); gl_FragColor=vec4(vc*k,1.); return; }
   vec2 a=abs(vuv); vec2 d=a-vec2(.62); float r=length(max(d,0.))+min(max(d.x,d.y),0.)-.22;
   float m=vc.r<0.?0.:1.-smoothstep(-.025,.025,r);
-  vec3 base=mix(vec3(${BODY.join()}),max(vc,0.),m);
+  vec3 base=mix(body,max(vc,0.),m);
   vec3 l=normalize(vec3(.25,.55,.9)); float dif=max(dot(n,l),0.);
   float sp=pow(max(dot(n,normalize(l+v)),0.),40.)*.08;
   gl_FragColor=vec4(base*(.72+.36*dif)+sp,1.);
@@ -41,6 +41,8 @@ void main(){
     this.eye = { yaw: 30, pitch: 26 };
     this.drag = { yaw: 0, pitch: 0 };
     this.mirror = false;
+    this.focus = null;             // stickers of the block to pick out
+    this.onpick = null;            // called with the sticker that was tapped
     this.canvas = canvas;
     if (!gl) return;
     this.gl = gl;
@@ -48,7 +50,7 @@ void main(){
     const pr = gl.createProgram();
     gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS));
     gl.linkProgram(pr); gl.useProgram(pr);
-    this.u = {}; ['proj', 'mv', 'paint', 'flatShade'].forEach((k) => { this.u[k] = gl.getUniformLocation(pr, k); });
+    this.u = {}; ['proj', 'mv', 'paint', 'flatShade', 'body'].forEach((k) => { this.u[k] = gl.getUniformLocation(pr, k); });
     this.at = ['p', 'n', 'uv', 'side'].map((k) => gl.getAttribLocation(pr, k));
     this.at.forEach((a) => gl.enableVertexAttribArray(a));
     gl.enable(gl.DEPTH_TEST);
@@ -61,16 +63,21 @@ void main(){
     });
     this.box = this.buffer(v);
     this.setSize(3);
-    let last = null;
-    canvas.addEventListener('pointerdown', (e) => { last = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); });
+    let last = null, down = null;
+    canvas.addEventListener('pointerdown', (e) => { last = [e.clientX, e.clientY]; down = last; canvas.setPointerCapture(e.pointerId); });
     canvas.addEventListener('pointermove', (e) => {
       if (!last) return;
+      if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 8) return; // still a tap
+      down = null;
       this.drag.yaw -= (e.clientX - last[0]) * 0.5 * (this.mirror ? -1 : 1);
       this.drag.pitch = Math.max(-90, Math.min(90, this.drag.pitch + (e.clientY - last[1]) * 0.5));
       last = [e.clientX, e.clientY];
     });
     const end = () => { last = null; };
-    canvas.addEventListener('pointerup', end); canvas.addEventListener('pointercancel', end);
+    canvas.addEventListener('pointerup', (e) => {
+      if (down && this.onpick) { const r = canvas.getBoundingClientRect(), s = this.hit((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); if (s >= 0) this.onpick(s); }
+      down = null; end();
+    }); canvas.addEventListener('pointercancel', end);
   }
   CubeView.prototype.setSize = function (n) {
     if (this.n === n) return;
@@ -89,6 +96,29 @@ void main(){
   CubeView.prototype.bind = function (o) {
     const gl = this.gl; gl.bindBuffer(gl.ARRAY_BUFFER, o.b);
     [[3, 0], [3, 12], [2, 24], [1, 32]].forEach(([n, off], i) => gl.vertexAttribPointer(this.at[i], n, gl.FLOAT, false, 36, off));
+  };
+  // Is any sticker of the chosen block on a side facing the viewer?
+  CubeView.prototype.sees = function () {
+    const m = this.base; if (!m || !this.focus) return true;
+    const st = Cube.size(this.n).stickers;
+    return this.focus.some((i) => { const n = st[i].n; return m[2] * n[0] + m[6] * n[1] + m[10] * n[2] > 0.2; });
+  };
+  // The sticker drawn at a point of the canvas (-1 to 1 both ways), or -1.
+  CubeView.prototype.hit = function (x, y) {
+    if (!this.base) return -1;
+    const m = mul(this.base, new Float32Array([3 / this.n, 0, 0, 0, 0, 3 / this.n, 0, 0, 0, 0, 3 / this.n, 0, 0, 0, 0, 1])), P = this.proj;
+    let best = -1, near = -Infinity;
+    Cube.size(this.n).stickers.forEach((s, i) => {
+      const a = s.n[1] ? [1, 0, 0] : [0, 1, 0], b = [s.n[1] * a[2] - s.n[2] * a[1], s.n[2] * a[0] - s.n[0] * a[2], s.n[0] * a[1] - s.n[1] * a[0]];
+      const q = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => {
+        const p = [0, 1, 2].map((k) => s.pos[k] + 0.5 * (s.n[k] + u * a[k] + v * b[k])), e = [0, 1, 2].map((r) => m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r]);
+        return [P[0] * e[0] / -e[2], P[5] * e[1] / -e[2], e[2]];
+      });
+      const side = q.map((p, k) => { const o = q[(k + 1) % 4]; return (o[0] - p[0]) * (y - p[1]) - (o[1] - p[1]) * (x - p[0]); });
+      const z = (q[0][2] + q[2][2]) / 2;
+      if ((side.every((v) => v > 0) || side.every((v) => v < 0)) && z > near) { near = z; best = i; }
+    });
+    return best;
   };
   // A bevelled ribbon that curls around the turning layer, on the viewer's side.
   CubeView.prototype.arrowMesh = function (ar, eyeDir) {
@@ -135,11 +165,15 @@ void main(){
       : mul(spin(X, this.orient.pitch * rad), spin(Y, this.orient.yaw * rad)));
     const z = 3 / this.n, small = new Float32Array([z, 0, 0, 0, 0, z, 0, 0, 0, 0, z, 0, 0, 0, 0, 1]);
     const base = mul(shift(0, 0, -dist), whole);
+    this.proj = proj; this.base = base;
     this.bind(this.box); gl.uniform1f(this.u.flatShade, 0);
     const paint = new Float32Array(18), turn = this.turn;
     const tn = turn && Cube.NORMALS[turn.face], tm = turn && mul(base, spin(tn, -turn.angle * rad));
     for (const pc of this.pieces) {
-      pc.st.forEach((s, f) => paint.set(s < 0 ? [-1, -1, -1] : this.state[s] < 0 ? BLANK : PAINT[this.state[s]], f * 3));
+      // The chosen block keeps its full colours on a pink body; the rest are toned down.
+      const chosen = this.focus && pc.st.includes(this.focus[0]), dull = this.focus && !chosen;
+      pc.st.forEach((s, f) => { const c = s < 0 ? [-1, -1, -1] : this.state[s] < 0 ? BLANK : PAINT[this.state[s]]; paint.set(dull && s >= 0 ? c.map((x) => x * 0.42 + 0.27) : c, f * 3); });
+      gl.uniform3fv(this.u.body, chosen ? [0.86, 0.12, 0.62] : dull ? [0.24, 0.25, 0.27] : BODY);
       gl.uniform3fv(this.u.paint, paint);
       const on = turn && pc.pos[0] * tn[0] + pc.pos[1] * tn[1] + pc.pos[2] * tn[2] > this.L - (turn.wide ? 2 : 1);
       gl.uniformMatrix4fv(this.u.mv, false, mul(on ? tm : base, mul(small, shift(...pc.pos))));

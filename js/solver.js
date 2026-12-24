@@ -170,6 +170,10 @@ if (typeof importScripts === 'function') importScripts('cube.js' + (self.locatio
   root.Solver = { solve, warm: () => { T = T || build(); } };
   if (typeof importScripts === 'function') {
     root.onmessage = (e) => {
+      if (e.data.blocks) {
+        if (!root.Block) importScripts('block.js' + (self.location.search || ''));
+        root.postMessage({ id: e.data.id, moves: root.Block.find(e.data.n, e.data.stickers, e.data.blocks, e.data.budget) }); return;
+      }
       const five = e.data.n === 5;
       if (five && !root.Solver5) importScripts('solver5.js' + (self.location.search || ''));
       if (e.data.warm) { root.Solver.warm(); if (five) root.Solver5.warm(); return; }

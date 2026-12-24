@@ -14,7 +14,7 @@
   const pen = grab.getContext('2d', { willReadFrequently: true });
 
   const app = {
-    n: 3, other: 0, base: 0, belief: null, pose: null, hold: null, holdAt: 0,
+    n: 3, other: 0, base: 0, belief: null, blocks: [], one: null, picked: null, pose: null, hold: null, holdAt: 0,
     mode: 'start', camera: false, mirror: false, facing: null, voice: false,
     captures: {}, retake: null, lastFace: null, scanState: null,
     refs: Vision.PRIORS, state: null, unsure: [], brush: 0,
@@ -26,7 +26,7 @@
   const label = () => `${app.n}×${app.n}`;
 
   // ---------- solver worker ----------
-  const worker = new Worker('js/solver.js?v=10');
+  const worker = new Worker('js/solver.js?v=12');
   let jobId = 0, jobDone = null;
   worker.postMessage({ warm: true });
   worker.onmessage = (e) => { if (e.data.id === jobId && jobDone) jobDone(e.data.moves); };
@@ -34,6 +34,12 @@
   function solve(stickers, budget) {
     jobId++;
     return new Promise((done) => { jobDone = done; worker.postMessage({ id: jobId, n: app.n, stickers, budget: budget || 1200 }); });
+  }
+
+  // Turns that put the last of these blocks in place without disturbing the others.
+  function solveBlocks(stickers, blocks, budget) {
+    jobId++;
+    return new Promise((done) => { jobDone = done; worker.postMessage({ id: jobId, n: app.n, stickers, blocks, budget }); });
   }
 
   // ---------- words ----------
@@ -75,12 +81,14 @@
 
   // ---------- modes ----------
   function setMode(mode) {
-    app.mode = mode; document.body.dataset.mode = mode; document.body.dataset.cam = app.camera ? 'on' : 'off';
+    app.mode = mode; document.body.dataset.mode = mode === 'pick' ? 'solve' : mode; document.body.dataset.cam = app.camera ? 'on' : 'off';
     app.readings = []; app.good = 0; app.odd = 0; app.trail = []; app.animStart = performance.now();
     view.turn = null; view.arrow = null; view.pose = null; view.drag = { yaw: 0, pitch: 0 };
     view.mirror = mode === 'scan' && app.mirror;
     $('netWrap').hidden = mode !== 'review';
-    $('cover').hidden = app.camera || mode === 'review' || mode === 'thinking' || mode === 'solve' || mode === 'done';
+    $('cover').hidden = app.camera || mode === 'review' || mode === 'thinking' || mode === 'solve' || mode === 'pick' || mode === 'done';
+    if (mode !== 'solve' && mode !== 'pick' && mode !== 'done') { app.blocks = []; app.one = null; }
+    view.focus = null; view.onpick = mode === 'pick' ? choose : null; $('one').hidden = true;
     $('flip').hidden = !app.camera || mode === 'review' || (app.cameras || []).length < 2;
     $('dots').replaceChildren();
     if (mode === 'solve') keepAwake();
@@ -349,7 +357,7 @@
 
   // ---------- solving ----------
   function plan(moves) {
-    const g = cube();
+    const g = cube(); app.blocks = []; app.one = null;
     let hand = [0, 1, 2, 3, 4, 5], start = app.state;
     if (!app.camera) {
       // Without a camera, pick the way to hold it that keeps turns off the back.
@@ -370,15 +378,16 @@
     app.base = 0; app.pose = null; app.hold = app.camera ? Pose.square([[1, 0, 0], [0, 1, 0], [0, 0, 1]]) : null; app.shown = null;
     setMode('solve'); go(app.camera ? 0 : -1);
   }
+  const LIVE = 'Live, as you see it. Drag to adjust';
   const at = () => app.path[Math.max(0, app.step)];
   const checkColours = ['Check colours', () => { app.state = app.scanned; review('Compare it with your cube. To fix a sticker, pick a colour, then tap the sticker.'); }];
   function go(step) {
     app.step = step; app.good = 0; app.odd = 0; app.belief = null; app.animStart = performance.now();
     view.turn = null; view.arrow = null; if (!app.camera) view.drag = { yaw: 0, pitch: 0 };
     if (step >= app.moves.length) { finish(); return; }
-    view.state = at();
+    view.state = at(); view.focus = app.one ? where(app.one, step) : null; $('one').hidden = false; $('one').textContent = app.one ? 'Pick another block' : 'Solve one block';
     const n = app.moves.length, g = cube();
-    $('cubeTag').textContent = app.camera ? 'Live: the cube as you see it. Drag to adjust the angle' : 'As you hold it in your hands';
+    $('cubeTag').textContent = app.camera ? LIVE : 'As you hold it in your hands';
     if (n > 30) { const bar = document.createElement('i'); bar.className = 'long'; bar.style.setProperty('--done', `${Math.max(0, step) / n * 100}%`); $('dots').replaceChildren(bar); }
     else $('dots').replaceChildren(...app.moves.map((_, i) => { const d = document.createElement('i'); d.className = i < step ? 'on' : i === step ? 'now' : ''; return d; }));
     if (step < 0) {
@@ -390,34 +399,129 @@
     tellTurn(); speak(wording(app.moves[step])); solveActions();
   }
   // Carry on from the cube as it is now, after turns that were not in the plan.
-  function planFrom(state, moves) {
+  function planFrom(state, moves, seq) {
     const g = cube();
+    // The chosen blocks have moved on as well.
+    app.blocks.forEach((b) => { b.at = (seq || []).reduce((a, m) => Block.follow(g, a, m), where(b, app.step)); });
     app.base += Math.max(0, app.step); app.moves = moves; app.path = [state];
     moves.forEach((m) => app.path.push(g.move(app.path[app.path.length - 1], m)));
-    if (!g.isSolved(app.path[app.path.length - 1])) { beginScan('Show me all six sides again and I will carry on from there.'); return false; }
+    if (!reached()) { beginScan('Show me all six sides again and I will carry on from there.'); return false; }
     go(0); return true;
   }
   function replan(now) {
     // At once: take the extra turns into account and rejoin the old plan.
     const moves = Belief.patch(now.seq, app.moves.slice(app.step));
     app.message = 'Saw that. Here is the way from there'; app.flashUntil = performance.now() + 1800;
-    if (!planFrom(now.state, moves) || app.n !== 3 || !moves.length) return;
+    if (!planFrom(now.state, moves, now.seq) || !moves.length) return;
+    if (app.one && !app.whole) {
+      const from = app.path[0];
+      solveBlocks(from, app.blocks.map((b) => b.at), 600).then((fresh) => { if (app.mode === 'solve' && app.path[0] === from && app.step === 0 && fresh && fresh.length < moves.length) planFrom(from, fresh); });
+      return;
+    }
+    if (app.n !== 3 || app.one) return;
     // A 3x3 is quick to solve afresh, so use that if it is clearly shorter.
     const from = app.path[0];
     solve(now.state, 250).then((fresh) => { if (app.mode === 'solve' && app.path[0] === from && app.step === 0 && fresh && fresh.length < moves.length - 1) planFrom(from, fresh); });
   }
   function tellTurn() {
     const m = app.moves[app.step], c = NAMES[at()[cube().centre(splitMove(m).face)]];
-    say(wording(m), `Turn ${app.base + app.step + 1} of ${app.base + app.moves.length}. It is the side with the ${c} middle.`);
+    say(wording(m), `Turn ${app.base + app.step + 1} of ${app.base + app.moves.length}${app.one ? ` for the ${app.one.name}` : ''}. ${app.one ? 'Turn' : 'It is'} the side with the ${c} middle.`);
   }
+
+  // ---------- one block at a time ----------
+  // app.blocks: blocks to have in place at the end, as they are at path[0]. The last is app.one.
+  const where = (b, step) => app.moves.slice(0, Math.max(0, step)).reduce((a, m) => Block.follow(cube(), a, m), b.at);
+  const inPlace = (b, state) => Block.home(cube(), state, b.at, b.colors);
+  function reached() {
+    const end = app.path[app.path.length - 1];
+    return app.one ? app.blocks.every((b) => Block.home(cube(), end, where(b, app.moves.length), b.colors)) : cube().isSolved(end);
+  }
+  function blockName(colors) {
+    const c = colors.map((x) => NAMES[x]);
+    return c.length === 1 ? `${c[0]} centre block` : c.length === 2 ? `${c[0]} and ${c[1]} edge` : `${c[0]}, ${c[1]} and ${c[2]} corner`;
+  }
+  // Leave the turns where they are and let a block be tapped.
+  function pickBlock() {
+    const state = at(), done = app.mode === 'done';
+    // Blocks finished earlier still count; one given up halfway does not.
+    const kept = app.blocks.filter((b) => b !== app.one || done).map((b) => ({ ...b, at: where(b, app.step) }));
+    const back = done ? null : { moves: app.moves, path: app.path, step: app.step, base: app.base, blocks: app.blocks, one: app.one, whole: app.whole };
+    app.playAll = false; setMode('pick'); app.picked = { state, kept, back };
+    view.state = state; view.pose = app.camera ? app.shown : null;
+    $('dots').replaceChildren(); drawOverlay(null); tag('Paused while you choose');
+    $('cubeTag').textContent = 'Drag to see the other sides';
+    askBlock();
+  }
+  function askBlock(note) {
+    const { kept } = app.picked;
+    say(note || 'Tap the block you want to solve', kept.length ? `The ${kept.length === 1 ? 'block' : kept.length + ' blocks'} you already solved will stay in place.` : 'Tap it on the 3D cube. It goes to the side with the middle of its own colour.');
+    pickActions();
+  }
+  function pickActions(ready) {
+    const { back } = app.picked;
+    actions([
+      back ? ['Cancel', () => { const b = back; setMode('solve'); Object.assign(app, b); go(b.step); }] : ['Whole cube', solveRest],
+      ...(ready ? [['Show me how', ready, 'primary']] : []),
+    ]);
+  }
+  async function choose(sticker) {
+    const g = cube(), { state, kept } = app.picked, now = Block.blockAt(g, sticker), colors = now.map((p) => state[p]), name = blockName(colors);
+    const mark = app.picked.mark = {};
+    if (now.length === 1 && sticker % g.area === g.mid) { view.focus = null; askBlock('A middle never moves. Tap another block'); return; }
+    view.focus = now;
+    if (inPlace({ at: now, colors }, state)) { askBlock(`The ${name} is already in place`); return; }
+    const one = { at: now, colors, name };
+    say(`The ${name}`, 'Working out the turns.'); pickActions();
+    let blocks = kept.concat([one]), whole = false, note = '';
+    let moves = await solveBlocks(state, blocks.map((b) => b.at), 2000);
+    if (app.mode !== 'pick' || app.picked.mark !== mark) return;
+    if (!moves && g.n === 3) {
+      // So few are left that finishing the cube is the quicker way.
+      moves = await solveHeld(state); whole = true; note = ' This also finishes the whole cube.';
+    } else if (!moves) {
+      blocks = [one]; moves = await solveBlocks(state, [now], 2000); note = ' This will move blocks you solved before.';
+    }
+    if (app.mode !== 'pick' || app.picked.mark !== mark) return;
+    if (!moves) { askBlock('No way found for that block. Tap another'); return; }
+    say(`The ${name}`, `${moves.length} ${moves.length === 1 ? 'turn' : 'turns'} to put it in place.${note}`);
+    pickActions(() => {
+      setMode('solve'); Object.assign(app, { moves, path: [state], base: 0, blocks, one, whole });
+      moves.forEach((m) => app.path.push(g.move(app.path[app.path.length - 1], m)));
+      if (!reached()) throw new Error('block check failed');
+      go(0);
+    });
+  }
+  // Solve a cube held any way round: turn it upright, solve, and put the turns back.
+  function upright(state) {
+    const g = cube(), h = g.holds.find((p) => [0, 1, 2, 3, 4, 5].every((f) => state[p[g.centre(f)]] === f));
+    return { state: Cube.apply(state, h), side: [0, 1, 2, 3, 4, 5].map((f) => Math.floor(h[g.centre(f)] / g.area)) };
+  }
+  async function solveHeld(state) {
+    const up = upright(state), moves = await solve(up.state);
+    return moves && moves.map((m) => (m >= 18 ? 18 : 0) + up.side[splitMove(m).face] * 3 + (m % 3));
+  }
+  // From solved blocks on to the rest of the cube.
+  function solveRest() { app.state = upright(app.mode === 'pick' ? app.picked.state : at()).state; trySolve(); }
+
   function solveActions() {
     actions([
-      ...(app.camera && app.step === 0 ? (app.base ? [] : [checkColours]) : [['Back', () => { app.playAll = false; go(app.step - 1); }]]),
+      ...(app.camera && app.step === 0 ? (app.base || app.one ? [] : [checkColours]) : app.one && app.step === 0 ? [] : [['Back', () => { app.playAll = false; go(app.step - 1); }]]),
       [app.playAll ? 'Pause' : 'Play all', () => { app.playAll = !app.playAll; app.animStart = performance.now(); solveActions(); }],
       ['Done', () => go(app.step + 1), 'primary'],
     ]);
   }
   function finish() {
+    const g = cube(), end = app.path[app.path.length - 1];
+    if (app.one && !g.isSolved(end)) {
+      const one = app.one, n = app.base + app.moves.length;
+      app.step = app.moves.length; app.playAll = false; setMode('done'); view.state = end; view.focus = where(one, app.step); view.pose = app.camera ? app.shown : null;
+      drawOverlay(null); tag('Camera'); $('cubeTag').textContent = 'Drag to look around';
+      const line = `The ${one.name} is in place`;
+      say(line, `${n} ${n === 1 ? 'turn' : 'turns'}. Pick another and this one stays put.`); speak(line);
+      actions([['Whole cube', solveRest], ['Next block', pickBlock, 'primary']]);
+      return;
+    }
+    app.one = null; app.blocks = [];
     setMode('done'); view.state = app.path.length ? app.path[app.path.length - 1] : cube().solved;
     drawOverlay(null); tag('Camera'); $('cubeTag').textContent = 'Solved';
     say('Solved', app.base + app.moves.length ? `${app.base + app.moves.length} ${app.base + app.moves.length === 1 ? 'turn' : 'turns'}.` : 'This cube was already solved.'); speak('Solved');
@@ -520,8 +624,9 @@
       const a = dy && dp ? ease((p - 0.6) / 0.9) : ease((p - 0.6) / 1.1), b = dy && dp ? ease((p - 1.6) / 0.9) : a;
       const spinFirst = from[1] === 0;
       view.orient = { yaw: from[0] + dy * (spinFirst ? a : b), pitch: from[1] + dp * (spinFirst ? b : a) };
-    } else view.orient = { yaw: app.mode === 'done' && !calm.matches ? t * 40 : 0, pitch: 0 };
+    } else view.orient = { yaw: app.mode === 'done' && !app.one && !calm.matches ? t * 40 : 0, pitch: 0 };
 
+    if (app.camera && (app.mode === 'pick' || (app.mode === 'done' && app.one))) want = [0, app.mirror ? 14 : 6];
     if (app.mode === 'solve' && app.step >= 0) {
       const { face: f, wide, half, sign } = splitMove(app.moves[app.step]);
       const long = half ? 1.5 : 0.9, loop = 0.7 + long + 1.1;
@@ -535,6 +640,10 @@
       const target = app.pose ? yours(app.pose.R) : usual;
       app.shown = app.shown ? Pose.blend(app.shown, target, 1 - Math.exp(-dt / 110)) : target;
       view.pose = app.shown;
+    }
+    if (app.mode === 'solve' && app.one && app.step >= 0) {
+      const t = view.sees() ? (app.camera ? LIVE : 'As you hold it in your hands') : 'Your block is round the back. Drag to see it';
+      if ($('cubeTag').textContent !== t) $('cubeTag').textContent = t;
     }
     const k = calm.matches ? 1 : 1 - Math.exp(-dt / 160);
     eye = eye.map((v, i) => v + (want[i] - v) * k);
@@ -573,6 +682,7 @@
     review('Pick a colour, then tap the stickers. The green side is in the middle, white above it.');
     say('Copy your cube', $('small').textContent);
   }
+  $('one').onclick = pickBlock;
   $('manual').onclick = byHand;
   $('demo').onclick = async () => { app.state = Cube.scramble(25); setMode('thinking'); view.state = app.state; say('Working out the turns', ''); const m = await solve(app.state); if (m && app.mode === 'thinking') plan(m); };
   $('restart').onclick = toStart;
@@ -583,7 +693,7 @@
   document.addEventListener('keydown', (e) => {
     if (app.mode !== 'solve' || e.repeat) return;
     if (e.key === 'ArrowRight' || (e.key === ' ' && e.target.tagName !== 'BUTTON')) { e.preventDefault(); go(app.step + 1); }
-    if (e.key === 'ArrowLeft' && app.step >= (app.camera ? 1 : 0)) go(app.step - 1);
+    if (e.key === 'ArrowLeft' && app.step >= (app.camera || app.one ? 1 : 0)) go(app.step - 1);
   });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && app.mode === 'solve') keepAwake(); });
 
