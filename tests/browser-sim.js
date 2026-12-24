@@ -69,8 +69,9 @@ window.sim = (function () {
     const step = () => (text('small').match(/^Turn (\d+) of (\d+)/) || []);
     if (!await until(() => step()[1], 20000)) throw new Error('no plan: ' + text('big') + ' / ' + text('small'));
     out.log.push(`plan ${step()[2]} turns`); let n = 0, tilts = 0, wrong = 0; const took = []; const late = [];
+    const over = () => /^Solved$|is in place$/.test(text('big'));
     const all = () => out.state.every((c, i) => c === out.state[Math.floor(i / g().area) * g().area + g().mid]);
-    while (text('big') !== 'Solved' && n < (limit || 999)) {
+    while (!over() && n < (limit || 999)) {
       const num = step()[1];
       if (n % 3 === 0) { out.hold = Math.floor(Math.random() * 24); await wait(150); }
       if (!await until(() => /Waiting for the turn|Make the turn/.test(text('camTag')), 6000)) throw new Error(`lost before turn ${num}: ${text('camTag')}`);
@@ -78,7 +79,7 @@ window.sim = (function () {
       if (slip && Math.random() < slip) {
         const m = Math.floor(Math.random() * g().moves.length), st = g().move(seenBy(out.hold), m), back = [], was = text('small').match(/of (\d+)/)[0] + text('big') + num, t = Date.now();
         g().holds[out.hold].forEach((from, to) => { back[from] = st[to]; }); out.state = back; wrong++; n++;
-        const caught = () => /Saw that|Turn seen/.test(text('camTag')) || text('big') === 'Solved';
+        const caught = () => /Saw that|Turn seen/.test(text('camTag')) || over();
         for (let k = 0; !await until(caught, 2200); k++) { if (k > 6) throw new Error(`wrong turn not worked out: ${text('camTag')}`); out.hold = Math.floor(Math.random() * 24); }
         took.push(Date.now() - t); await wait(500); continue;
       }
@@ -88,12 +89,31 @@ window.sim = (function () {
       }
       const right = out.right(webcam), held = out.hold, tagNow = text('camTag'), was = out.state;
       obey(text('big'), webcam); n++; const said = text('big');
-      const done = () => text('big') === 'Solved' || step()[1] !== num;
+      const done = () => over() || step()[1] !== num;
       for (let k = 0; !await until(done, k ? 1500 : 1300); k++) { if (k > 6) { out.bad = { was, held, said, state: out.state }; throw new Error(`turn ${num} "${said}" right=${right} hold=${held} (${tagNow}): ${text('camTag')}`); } tilts++; out.hold = Math.floor(Math.random() * 24); }
     }
     // Past the limit: keep obeying the words, but press Done instead of waiting.
-    if (n < 999 && text('big') !== 'Solved') { out.sway = 0.2; await wait(900); while (text('big') !== 'Solved' && n < 400) { obey(text('big'), webcam); n++; press('Done'); if (n % 10 === 0) await wait(60); } }
+    if (n < 999 && !over()) { out.sway = 0.2; await wait(900); while (text('big') !== 'Solved' && n < 400) { obey(text('big'), webcam); n++; press('Done'); if (n % 10 === 0) await wait(60); } }
     out.log.push(`did ${n} turns, solved ${all()}, showed another side ${tilts} times, ${wrong} wrong turns worked out in ${took.join() || '-'}ms, wording late ${late.length ? late.join() + 'ms' : 'never'}`);
+  };
+  // Tap random blocks and solve each in turn, following only the words.
+  out.blocks = async (webcam, count, slip) => {
+    const cv3 = document.getElementById('cube3d'), step = () => text('small').match(/^Turn/);
+    if (!await until(step, 20000)) throw new Error('no plan');
+    press('Solve one block');
+    for (let k = 0; k < count && text('big') !== 'Solved'; k++) {
+      const ready = () => [...document.querySelectorAll('button')].some((b) => b.textContent === 'Show me how');
+      for (let t = 0; !ready(); t++) {
+        if (t > 40) throw new Error('no block found to tap');
+        const r = cv3.getBoundingClientRect(), z = Math.min(r.width, r.height), at = { clientX: r.left + r.width / 2 + (Math.random() - 0.5) * z * 0.6, clientY: r.top + r.height / 2 + (Math.random() - 0.5) * z * 0.6, pointerId: 1, bubbles: true };
+        cv3.setPointerCapture = () => {}; cv3.dispatchEvent(new PointerEvent('pointerdown', at)); cv3.dispatchEvent(new PointerEvent('pointerup', at));
+        await until(() => ready() || !/Working out/.test(text('small')), 5000);
+      }
+      const name = text('big'), told = text('small'); press('Show me how');
+      await out.solve(webcam, null, slip);
+      out.log.push(`${name}: ${told} -> ${text('big')} (${text('small')})`);
+      if (k < count - 1 && text('big') !== 'Solved') press('Next block');
+    }
   };
   out.run = (webcam, limit, slip) => out.scan().then(() => out.solve(webcam, limit, slip)).catch((e) => out.log.push('FAIL ' + e.message));
   return out;
